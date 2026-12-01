@@ -28,6 +28,7 @@ A BepInEx + Harmony plugin designed to reduce CPU overhead in *Ravenfield* durin
 ## When It May Not Work or Help Much
 
 * **Missing or wrong BepInEx version:** the plugin targets **BepInEx 5**; without it or with the DLL placed outside `BepInEx\plugins\`, the mod will not load.
+* **Missing game installation or mismatched build:** Ravenfield must be installed locally; custom, outdated, or modified game builds (`Assembly-CSharp.dll`, `AstarPathfindingProject.dll`) may alter internal methods and break individual patches.
 * **Game version / assembly mismatch:** major *Ravenfield* updates or modified game assemblies (`Assembly-CSharp.dll`, `AstarPathfindingProject.dll`) can change internal methods and prevent specific Harmony patches from applying.
 * **Mod and Lua conflicts:** heavy Lua scripts, mutators, or other BepInEx plugins that alter AI, vehicles, or audio can override behavior or add their own frame cost.
 * **GPU or extreme scale bottlenecks:** FPS gains remain moderate on huge maps with hundreds of actors, thousands of cover points, heavy custom mods, or when performance is limited by graphics settings and GPU load rather than CPU logic.
@@ -68,6 +69,7 @@ BepInEx-плагин на базе Harmony для снижения CPU-нагр�
 ## В каких случаях может не работать или дать слабый эффект
 
 * **Не установлен BepInEx 5 или неверный путь:** плагин рассчитан на **BepInEx 5**; если файл лежит не в `BepInEx\plugins\`, он не загрузится.
+* **Нет установленной игры или другая сборка:** сама игра Ravenfield должна быть установлена на ПК; на устаревших, кастомных или изменённых сборках (`Assembly-CSharp.dll`, `AstarPathfindingProject.dll`) внутренняя структура методов может отличаться, из-за чего часть патчей не сработает.
 * **Несовпадение версии игры / сборок:** после обновлений *Ravenfield* или при изменённых игровых библиотеках (`Assembly-CSharp.dll`, `AstarPathfindingProject.dll`) сигнатуры методов могут измениться, из-за чего часть патчей не применится.
 * **Конфликты с модами и Lua-скриптами:** тяжёлые Lua-моды, мутаторы или другие плагины, меняющие логику ботов, техники или звука, могут конфликтовать либо сами создавать основную нагрузку на кадр.
 * **Упор в видеокарту или сверхбольшой масштаб:** на гигантских картах с сотнями ботов, тысячами точек укрытий и обилием модов прирост будет умеренным, а если упор идёт в графику/GPU, снижение числа ботов и настроек графики даст больший эффект.
