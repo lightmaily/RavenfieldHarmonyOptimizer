@@ -26,3 +26,33 @@ A BepInEx + Harmony plugin designed to reduce CPU overhead in *Ravenfield* durin
 
 ```bash
 dotnet build -c Release
+```
+The compiled DLL will be generated at `bin\Release\net472\RavenfieldHarmonyOptimizer.dll`.
+
+<a id="ru"></a>
+# Ravenfield Harmony Optimizer
+
+BepInEx-плагин на базе Harmony для снижения CPU-нагрузки в *Ravenfield* при большом количестве ботов, отрядов и техники.
+
+## Что делает плагин
+
+* **Оптимизация отрядов (`Squad`):** прореживает стратегические проверки и обновление ведомых для ИИ-отрядов.
+* **Оптимизация техники (`Vehicle` / `ArcadeCar`):** снижает лишнюю физическую активность у неподвижной/спящей техники и кэширует данные колёс.
+* **Бой, навигация и звук (`Weapon`, `Pathfinding.Seeker`, `SoundBank`):** прореживает визуальные обновления оружия у ботов вдали от камеры, ограничивает частые повторные запросы поиска пути и отсекает лишние дальние звуки.
+* **Тюнинг движка и диагностика:** включает GPU Instancing на материалах при загрузке сцен, задаёт лимиты времени кадра/физики, защищает лог от спама повторяющихся ошибок и позволяет снять дамп активных компонентов в `LogOutput.log`.
+
+> Примечание: плагин даёт заметную прибавку в стабильности и плавности в CPU-bound сценах, но на огромных картах с сотнями ботов и множеством тяжёлых Lua-модов прирост остаётся умеренным.
+
+## Установка
+
+1. Установите **BepInEx 5** для *Ravenfield*.
+2. Скачайте `RavenfieldHarmonyOptimizer.dll` со страницы **Releases** (или соберите проект сами через `dotnet build -c Release`).
+3. Поместите `RavenfieldHarmonyOptimizer.dll` в папку `BepInEx\plugins\`.
+
+## Сборка из исходников
+
+```bash
+dotnet build -c Release
+```
+
+Готовая библиотека появится в `bin\Release\net472\RavenfieldHarmonyOptimizer.dll`.
