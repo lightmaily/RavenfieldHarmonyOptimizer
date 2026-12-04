@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net472</TargetFramework>
     <AssemblyName>RavenfieldHarmonyOptimizer</AssemblyName>
@@ -10,6 +10,12 @@
     <BepInExCore>$(GameDir)\BepInEx\core</BepInExCore>
     <ManagedDir>$(GameDir)\ravenfield_Data\Managed</ManagedDir>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Remove="Ravenfield_Decompiled\**" />
+    <EmbeddedResource Remove="Ravenfield_Decompiled\**" />
+    <None Remove="Ravenfield_Decompiled\**" />
+  </ItemGroup>
 
   <ItemGroup>
     <Reference Include="BepInEx">
@@ -50,6 +56,10 @@
     </Reference>
     <Reference Include="UnityEngine.ParticleSystemModule">
       <HintPath>$(ManagedDir)\UnityEngine.ParticleSystemModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.UIModule">
+      <HintPath>$(ManagedDir)\UnityEngine.UIModule.dll</HintPath>
       <Private>false</Private>
     </Reference>
   </ItemGroup>

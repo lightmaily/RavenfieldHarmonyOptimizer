@@ -1,4 +1,4 @@
-﻿using System.Runtime.CompilerServices;
+using System.Runtime.CompilerServices;
 using HarmonyLib;
 using UnityEngine;
 
@@ -21,23 +21,22 @@ namespace RavenfieldHarmonyOptimizer
     [HarmonyPatch(typeof(Weapon), "Update")]
     public static class WeaponVisualThrottlePatch
     {
-        private const float MaxBotVisualDistanceSqr = 65f * 65f;
-
         public static bool Prefix(Weapon __instance)
         {
-            if (__instance == null || __instance.UserIsPlayer())
+            if (__instance == null || !__instance.gameObject.activeInHierarchy || __instance.UserIsPlayer())
             {
                 return true;
             }
 
-            Camera cam = Camera.main;
+            Camera cam = HarmonyOptimizerPlugin.MainCamera;
             if (cam == null)
             {
                 return true;
             }
 
+            float maxDist = OptimizerConfig.BotWeaponVisualDistance.Value;
             float distSqr = (__instance.transform.position - cam.transform.position).sqrMagnitude;
-            if (distSqr <= MaxBotVisualDistanceSqr)
+            if (distSqr <= maxDist * maxDist)
             {
                 return true;
             }
@@ -49,7 +48,7 @@ namespace RavenfieldHarmonyOptimizer
                 return false;
             }
 
-            state.NextWeaponVisualTime = now + 0.12f;
+            state.NextWeaponVisualTime = now + OptimizerConfig.BotWeaponVisualInterval.Value;
             return true;
         }
     }

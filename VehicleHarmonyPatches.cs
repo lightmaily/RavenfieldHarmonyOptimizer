@@ -1,4 +1,3 @@
-﻿using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using HarmonyLib;
 using UnityEngine;
@@ -10,10 +9,6 @@ namespace RavenfieldHarmonyOptimizer
     {
         public float NextAudioMixTime;
         public float NextIdleCheckTime;
-        public int CachedFixedFrame = -1;
-        public int CachedGroundedWheels;
-        public float CachedMaxSuspensionLoad;
-        public Vector3 CachedWheelForce;
     }
 
     public static class VehicleHarmonyState
@@ -42,7 +37,7 @@ namespace RavenfieldHarmonyOptimizer
                 return true;
             }
 
-            state.NextAudioMixTime = now + 0.12f;
+            state.NextAudioMixTime = now + 0.14f;
             AudioMixerGroup group = GameManager.GetSoundOutputGroupVehicle(
                 __instance.playerDistance,
                 __instance.playerIsInside,
@@ -70,7 +65,12 @@ namespace RavenfieldHarmonyOptimizer
     {
         public static bool Prefix(Vehicle __instance)
         {
-            if (__instance == null || __instance.dead || __instance.playerIsInside)
+            if (__instance == null || __instance.dead || __instance.playerIsInside || !OptimizerConfig.ThrottleEmptyVehicles.Value)
+            {
+                return true;
+            }
+
+            if (__instance.HasDriver() || __instance.burning)
             {
                 return true;
             }
@@ -81,7 +81,7 @@ namespace RavenfieldHarmonyOptimizer
                 return true;
             }
 
-            if (!__instance.burning && rb.IsSleeping() && rb.velocity.sqrMagnitude < 0.01f)
+            if (rb.IsSleeping() || rb.velocity.sqrMagnitude < 0.02f)
             {
                 VehiclePerfState state = VehicleHarmonyState.Get(__instance);
                 float now = Time.fixedTime;
@@ -89,56 +89,10 @@ namespace RavenfieldHarmonyOptimizer
                 {
                     return false;
                 }
-                state.NextIdleCheckTime = now + 0.25f;
+                state.NextIdleCheckTime = now + OptimizerConfig.EmptyVehicleFixedInterval.Value;
             }
 
             return true;
-        }
-    }
-
-    [HarmonyPatch(typeof(ArcadeCar), "FixedUpdate")]
-    public static class ArcadeCarWheelsCachePatch
-    {
-        public static void Prefix(ArcadeCar __instance)
-        {
-            if (__instance == null || __instance.dead || __instance.wheels == null)
-            {
-                return;
-            }
-
-            VehiclePerfState state = VehicleHarmonyState.Get(__instance);
-            int frame = Time.frameCount;
-            if (state.CachedFixedFrame == frame)
-            {
-                return;
-            }
-
-            state.CachedFixedFrame = frame;
-            int grounded = 0;
-            float maxLoad = 0f;
-            Vector3 totalForce = Vector3.zero;
-
-            List<CarWheel> wheels = __instance.wheels;
-            for (int i = 0; i < wheels.Count; i++)
-            {
-                CarWheel w = wheels[i];
-                if (w == null) continue;
-
-                if (w.isTouchingGround)
-                {
-                    grounded++;
-                    totalForce += w.acceleration;
-                }
-
-                if (w.suspensionLoad > maxLoad)
-                {
-                    maxLoad = w.suspensionLoad;
-                }
-            }
-
-            state.CachedGroundedWheels = grounded;
-            state.CachedMaxSuspensionLoad = maxLoad;
-            state.CachedWheelForce = totalForce;
         }
     }
 }

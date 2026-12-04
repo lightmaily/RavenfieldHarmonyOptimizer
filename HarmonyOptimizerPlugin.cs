@@ -1,7 +1,6 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.Linq;
 using BepInEx;
 using HarmonyLib;
 using UnityEngine;
@@ -10,43 +9,81 @@ using UnityEngine.Scripting;
 
 namespace RavenfieldHarmonyOptimizer
 {
-    [BepInPlugin("com.custom.ravenfield.harmonyoptimizer", "Ravenfield Harmony Optimizer", "1.7.1")]
+    [BepInPlugin("com.custom.ravenfield.harmonyoptimizer", "Ravenfield Harmony Optimizer", "1.9.3")]
     public class HarmonyOptimizerPlugin : BaseUnityPlugin
     {
-        private bool _isCleaning = false;
-        private float _cleanupTimer = 0f;
-        private const int TargetFpsCap = 120;
+        private bool _isCleaning;
+        private float _cleanupTimer;
+        private float _nextDumpAllowedTime;
+
+        private static Camera _cachedMainCamera;
+        private static readonly HashSet<int> ProcessedMaterialIds = new HashSet<int>();
+        private static readonly Dictionary<string, int> DiagnosticCounts = new Dictionary<string, int>(128);
+        private static readonly List<KeyValuePair<string, int>> DiagnosticSortBuffer = new List<KeyValuePair<string, int>>(128);
+
+        public static Camera MainCamera
+        {
+            get
+            {
+                if (_cachedMainCamera == null || !_cachedMainCamera.isActiveAndEnabled)
+                {
+                    _cachedMainCamera = Camera.main;
+                }
+                return _cachedMainCamera;
+            }
+        }
 
         private void Awake()
         {
+            OptimizerConfig.Bind(Config);
             ApplyRuntimeTuning();
 
             var harmony = new Harmony("com.custom.ravenfield.harmonyoptimizer");
             harmony.PatchAll();
 
             SceneManager.sceneLoaded += OnSceneLoaded;
-            Logger.LogInfo("[HarmonyOptimizer 1.7.1] Loaded.");
+            SceneManager.sceneUnloaded += OnSceneUnloaded;
+            Logger.LogInfo("[HarmonyOptimizer 1.9.3] Loaded.");
         }
 
         private void Update()
         {
-            if (Input.GetKeyDown(KeyCode.F8))
+            if (Input.GetKeyDown(KeyCode.F8) && Time.unscaledTime >= _nextDumpAllowedTime)
             {
+                _nextDumpAllowedTime = Time.unscaledTime + 2.0f;
                 DumpSceneDiagnostics();
             }
 
-            _cleanupTimer += Time.unscaledDeltaTime;
-            if (_cleanupTimer >= 8f)
+            float interval = OptimizerConfig.ParticleTrimInterval.Value;
+            if (interval > 0f)
             {
-                _cleanupTimer = 0f;
-                TrimExcessParticles();
+                _cleanupTimer += Time.unscaledDeltaTime;
+                if (_cleanupTimer >= interval)
+                {
+                    _cleanupTimer = 0f;
+                    TrimExcessParticles();
+                }
+            }
+        }
+
+        private void OnSceneUnloaded(Scene scene)
+        {
+            _cachedMainCamera = null;
+            FindCachePatches.ClearCache();
+            LogSpamShieldPatches.ResetCounts();
+
+            if (ProcessedMaterialIds.Count > 8192)
+            {
+                ProcessedMaterialIds.Clear();
             }
         }
 
         private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
         {
+            _cachedMainCamera = Camera.main;
             ApplyRuntimeTuning();
             ApplyGpuInstancing();
+            TrimExcessParticles();
             FindCachePatches.ClearCache();
             LogSpamShieldPatches.ResetCounts();
 
@@ -59,7 +96,7 @@ namespace RavenfieldHarmonyOptimizer
         private void ApplyRuntimeTuning()
         {
             QualitySettings.vSyncCount = 0;
-            Application.targetFrameRate = TargetFpsCap;
+            Application.targetFrameRate = OptimizerConfig.TargetFpsCap.Value;
 
             if (GarbageCollector.isIncremental)
             {
@@ -67,13 +104,13 @@ namespace RavenfieldHarmonyOptimizer
             }
 
             QualitySettings.streamingMipmapsActive = true;
-            QualitySettings.streamingMipmapsMemoryBudget = 9216f;
+            QualitySettings.streamingMipmapsMemoryBudget = OptimizerConfig.StreamingMipmapsMemoryBudget.Value;
             QualitySettings.streamingMipmapsMaxLevelReduction = 0;
 
             QualitySettings.shadowCascades = 2;
-            QualitySettings.shadowDistance = 160f;
+            QualitySettings.shadowDistance = 150f;
             QualitySettings.pixelLightCount = 2;
-            QualitySettings.lodBias = 1.0f;
+            QualitySettings.lodBias = 2.0f;
             QualitySettings.particleRaycastBudget = 48;
             QualitySettings.softParticles = false;
 
@@ -86,17 +123,19 @@ namespace RavenfieldHarmonyOptimizer
 
         private void TrimExcessParticles()
         {
+            int cap = OptimizerConfig.MaxParticlesPerSystem.Value;
+            if (cap <= 0) return;
+
             ParticleSystem[] systems = FindObjectsOfType<ParticleSystem>();
             for (int i = 0; i < systems.Length; i++)
             {
-                var ps = systems[i];
-                if (ps != null)
+                ParticleSystem ps = systems[i];
+                if (ps == null) continue;
+
+                var main = ps.main;
+                if (main.maxParticles > cap)
                 {
-                    var main = ps.main;
-                    if (main.maxParticles > 60)
-                    {
-                        main.maxParticles = 60;
-                    }
+                    main.maxParticles = cap;
                 }
             }
         }
@@ -104,19 +143,41 @@ namespace RavenfieldHarmonyOptimizer
         private void DumpSceneDiagnostics()
         {
             MonoBehaviour[] behaviours = FindObjectsOfType<MonoBehaviour>();
-            var grouped = behaviours
-                .Where(b => b != null && b.enabled && b.gameObject.activeInHierarchy)
-                .GroupBy(b => b.GetType().FullName)
-                .Select(g => new { Type = g.Key, Count = g.Count() })
-                .OrderByDescending(x => x.Count)
-                .Take(15)
-                .ToList();
+            DiagnosticCounts.Clear();
+            DiagnosticSortBuffer.Clear();
+
+            int activeCount = 0;
+            for (int i = 0; i < behaviours.Length; i++)
+            {
+                MonoBehaviour b = behaviours[i];
+                if (b == null || !b.enabled || !b.gameObject.activeInHierarchy) continue;
+
+                activeCount++;
+                string typeName = b.GetType().FullName ?? b.GetType().Name;
+                if (DiagnosticCounts.TryGetValue(typeName, out int c))
+                {
+                    DiagnosticCounts[typeName] = c + 1;
+                }
+                else
+                {
+                    DiagnosticCounts[typeName] = 1;
+                }
+            }
+
+            foreach (var kvp in DiagnosticCounts)
+            {
+                DiagnosticSortBuffer.Add(kvp);
+            }
+            DiagnosticSortBuffer.Sort((a, b) => b.Value.CompareTo(a.Value));
 
             int fps = Time.smoothDeltaTime > 0.0001f ? Mathf.RoundToInt(1f / Time.smoothDeltaTime) : 0;
-            Logger.LogInfo($"[HarmonyOptimizer F8 Dump] Active MonoBehaviours: {behaviours.Length}, FPS: {fps}");
-            foreach (var item in grouped)
+            Logger.LogInfo($"[HarmonyOptimizer F8 Dump] Total: {behaviours.Length}, Active: {activeCount}, FPS: {fps}");
+
+            int limit = Mathf.Min(15, DiagnosticSortBuffer.Count);
+            for (int i = 0; i < limit; i++)
             {
-                Logger.LogInfo($"   {item.Count,4}x | {item.Type}");
+                var item = DiagnosticSortBuffer[i];
+                Logger.LogInfo($"   {item.Value,4}x | {item.Key}");
             }
         }
 
@@ -128,14 +189,22 @@ namespace RavenfieldHarmonyOptimizer
             for (int i = 0; i < materials.Length; i++)
             {
                 Material mat = materials[i];
-                if (mat != null && !mat.enableInstancing)
+                if (mat == null) continue;
+
+                int id = mat.GetInstanceID();
+                if (!ProcessedMaterialIds.Add(id)) continue;
+
+                if (!mat.enableInstancing)
                 {
                     mat.enableInstancing = true;
                     enabledCount++;
                 }
             }
 
-            Logger.LogInfo($"[HarmonyOptimizer] GPU Instancing enabled on {enabledCount} materials.");
+            if (OptimizerConfig.DebugLogging.Value && enabledCount > 0)
+            {
+                Logger.LogInfo($"[HarmonyOptimizer] GPU Instancing enabled on {enabledCount} new materials.");
+            }
         }
 
         private IEnumerator UnloadUnusedRoutine(string sceneName)
@@ -143,7 +212,7 @@ namespace RavenfieldHarmonyOptimizer
             _isCleaning = true;
             yield return null;
 
-            long beforeMb = System.GC.GetTotalMemory(false) / (1024 * 1024);
+            long beforeMb = GC.GetTotalMemory(false) / (1024 * 1024);
 
             AsyncOperation unloadOp = Resources.UnloadUnusedAssets();
             while (!unloadOp.isDone)
@@ -151,11 +220,22 @@ namespace RavenfieldHarmonyOptimizer
                 yield return null;
             }
 
-            System.GC.Collect();
-            System.GC.WaitForPendingFinalizers();
+            long afterUnloadMb = GC.GetTotalMemory(false) / (1024 * 1024);
+            bool didCollect = false;
 
-            long afterMb = System.GC.GetTotalMemory(false) / (1024 * 1024);
-            Logger.LogInfo($"[HarmonyOptimizer @ {sceneName}] Managed RAM: {beforeMb} MB -> {afterMb} MB");
+            if (OptimizerConfig.ForceGcOnThreshold.Value && afterUnloadMb >= OptimizerConfig.GcThresholdMb.Value)
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
+                didCollect = true;
+            }
+
+            long finalMb = GC.GetTotalMemory(false) / (1024 * 1024);
+            if (OptimizerConfig.DebugLogging.Value || didCollect)
+            {
+                Logger.LogInfo($"[HarmonyOptimizer @ {sceneName}] Managed RAM: {beforeMb} MB -> {finalMb} MB (GC: {didCollect})");
+            }
 
             _isCleaning = false;
         }
@@ -163,28 +243,37 @@ namespace RavenfieldHarmonyOptimizer
         private void OnDestroy()
         {
             SceneManager.sceneLoaded -= OnSceneLoaded;
+            SceneManager.sceneUnloaded -= OnSceneUnloaded;
         }
     }
 
     public static class LogSpamShieldPatches
     {
-        private static readonly Dictionary<string, int> Counts = new Dictionary<string, int>();
-        private const int MaxRepeats = 2;
+        private static readonly Dictionary<string, int> Counts = new Dictionary<string, int>(128);
+        private const int MaxDictionarySize = 512;
 
         public static void ResetCounts() => Counts.Clear();
 
         public static bool ShouldAllow(string text)
         {
             if (string.IsNullOrEmpty(text)) return false;
+
+            int maxRepeats = OptimizerConfig.LogSpamMaxRepeats.Value;
+            if (maxRepeats <= 0) return false;
+
             string key = text.Length > 65 ? text.Substring(0, 65) : text;
 
             if (Counts.TryGetValue(key, out int count))
             {
-                if (count >= MaxRepeats) return false;
+                if (count >= maxRepeats) return false;
                 Counts[key] = count + 1;
             }
             else
             {
+                if (Counts.Count >= MaxDictionarySize)
+                {
+                    Counts.Clear();
+                }
                 Counts[key] = 1;
             }
             return true;
@@ -218,7 +307,8 @@ namespace RavenfieldHarmonyOptimizer
     [HarmonyPatch(typeof(GameObject), nameof(GameObject.Find), new[] { typeof(string) })]
     public static class FindCachePatches
     {
-        private static readonly Dictionary<string, GameObject> Cache = new Dictionary<string, GameObject>();
+        private static readonly Dictionary<string, GameObject> Cache = new Dictionary<string, GameObject>(128);
+        private const int MaxCacheEntries = 512;
 
         public static void ClearCache() => Cache.Clear();
 
@@ -242,6 +332,10 @@ namespace RavenfieldHarmonyOptimizer
         {
             if (__result != null && !string.IsNullOrEmpty(name))
             {
+                if (Cache.Count >= MaxCacheEntries)
+                {
+                    Cache.Clear();
+                }
                 Cache[name] = __result;
             }
         }
